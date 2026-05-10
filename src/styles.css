@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  overflow-x: hidden;
+  background:
+    radial-gradient(circle at top left, rgba(14, 165, 233, 0.18), transparent 34rem),
+    radial-gradient(circle at 85% 12%, rgba(124, 58, 237, 0.16), transparent 32rem),
+    linear-gradient(135deg, #030712 0%, #08111f 42%, #030712 100%);
+}
+
+.glass-panel {
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: linear-gradient(145deg, rgba(15, 23, 42, 0.82), rgba(2, 6, 23, 0.66));
+  box-shadow: 0 18px 55px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(22px);
+}
+
+.instrument-button {
+  @apply rounded-xl border border-slate-700/70 bg-slate-900/75 px-4 py-2 text-sm font-medium text-slate-200 transition duration-200 hover:border-cyan-400/50 hover:bg-cyan-400/10 hover:text-cyan-100 active:scale-[0.98];
+}
+
+.primary-button {
+  @apply rounded-xl border border-cyan-300/30 bg-cyan-400/15 px-4 py-2 text-sm font-semibold text-cyan-100 shadow-glow transition duration-200 hover:bg-cyan-400/25 active:scale-[0.98];
+}
+
+.danger-button {
+  @apply rounded-xl border border-rose-300/25 bg-rose-500/10 px-4 py-2 text-sm font-semibold text-rose-100 transition duration-200 hover:bg-rose-500/18 active:scale-[0.98];
+}
+
+.status-pill {
+  @apply inline-flex items-center gap-1.5 rounded-full border border-slate-700/70 bg-slate-950/55 px-3 py-1 text-xs font-medium text-slate-300;
+}
+
+.metric-card {
+  @apply rounded-2xl border border-slate-700/60 bg-slate-950/35 p-4 transition duration-300 hover:-translate-y-0.5 hover:border-cyan-300/30 hover:bg-slate-900/45;
+}
+
+.input-shell {
+  @apply w-full rounded-xl border border-slate-700/70 bg-slate-950/55 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-cyan-300/50 focus:ring-2 focus:ring-cyan-400/10;
+}
+
+.interference-pattern {
+  background:
+    radial-gradient(circle at center, rgba(255, 255, 255, 0.88) 0 1.4%, rgba(34, 211, 238, 0.25) 1.7% 2.7%, transparent 3.1% 4.7%, rgba(255, 255, 255, 0.7) 5.2% 6.2%, rgba(15, 23, 42, 0.6) 6.6% 8.7%, rgba(34, 211, 238, 0.27) 9.3% 10.8%, transparent 11.4% 13.8%, rgba(255, 255, 255, 0.54) 14.4% 16.1%, rgba(2, 6, 23, 0.72) 16.8% 19.4%, rgba(125, 211, 252, 0.32) 20.2% 22.4%, transparent 23.2% 26.4%, rgba(255, 255, 255, 0.38) 27.2% 30.2%, rgba(15, 23, 42, 0.74) 31.2% 34.4%, rgba(147, 197, 253, 0.24) 35.2% 38.2%, transparent 39.3% 43.2%, rgba(255, 255, 255, 0.24) 44.4% 48.6%, rgba(2, 6, 23, 0.76) 49.6% 54.2%, rgba(34, 211, 238, 0.15) 55.2% 59.8%, transparent 60.8% 68%),
+    radial-gradient(circle at 52% 48%, rgba(14, 165, 233, 0.18), transparent 48%),
+    linear-gradient(135deg, rgba(8, 47, 73, 0.7), rgba(15, 23, 42, 0.92));
+}
