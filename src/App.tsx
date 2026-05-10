@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Aperture,
@@ -32,6 +32,8 @@ import {
 
 type ExperimentMode = '微小位移测量' | '激光波长测量';
 type RecognitionStatus = 'Stable' | 'Tracking' | 'Counting';
+type ExposureStatus = 'Normal' | 'Low' | 'High';
+type BackendConnectionStatus = 'idle' | 'connecting' | 'online' | 'offline';
 
 type SignalPoint = {
   time: string;
@@ -40,7 +42,7 @@ type SignalPoint = {
   displacement: number;
 };
 
-type LabMetrics = {
+type BackendMichelsonData = {
   fringeCount: number;
   wavelength: number;
   displacement: number;
@@ -49,9 +51,13 @@ type LabMetrics = {
   contrast: number;
   centerOffset: number;
   stability: number;
-  exposure: 'Normal' | 'Low' | 'High';
+  exposure: ExposureStatus;
   status: RecognitionStatus;
+  intensity: number;
+  timestamp: number;
 };
+
+type LabMetrics = Omit<BackendMichelsonData, 'timestamp'>;
 
 const initialMetrics: LabMetrics = {
   fringeCount: 0,
@@ -64,7 +70,11 @@ const initialMetrics: LabMetrics = {
   stability: 94,
   exposure: 'Normal',
   status: 'Stable',
+  intensity: 0.5,
 };
+
+const BACKEND_WS_URL = 'ws://127.0.0.1:8000/ws/michelson';
+const MAX_SERIES_POINTS = 40;
 
 const buildInitialSeries = (): SignalPoint[] =>
   Array.from({ length: 28 }, (_, index) => {
@@ -113,10 +123,12 @@ function TopStatusBar({
   currentTime,
   onToggleRun,
   onExport,
+  backendStatus,
 }: {
   mode: ExperimentMode;
   running: boolean;
   currentTime: Date;
+  backendStatus: BackendConnectionStatus;
   onToggleRun: () => void;
   onExport: () => void;
 }) {
@@ -137,7 +149,11 @@ function TopStatusBar({
         </div>
 
         <div className="flex flex-wrap items-center justify-start gap-3 xl:justify-end">
-          <StatusPill label="Camera Online" tone="emerald" />
+          <StatusPill
+            label={backendStatus === 'online' ? 'Backend Online · Live Data' : backendStatus === 'connecting' ? 'Backend Connecting' : 'Backend Offline · Demo Mode'}
+            tone={backendStatus === 'online' ? 'emerald' : backendStatus === 'connecting' ? 'cyan' : 'amber'}
+          />
+          <StatusPill label={backendStatus === 'online' ? 'WebSocket Stream' : 'Local Simulator'} tone={backendStatus === 'online' ? 'cyan' : 'violet'} />
           <StatusPill label="Algorithm Ready" tone="cyan" />
           <StatusPill label="Experiment Stable" tone="emerald" />
           <div className="status-pill min-w-28 justify-center font-mono text-slate-200">
@@ -164,7 +180,7 @@ function InterferenceViewer({ metrics, running }: { metrics: LabMetrics; running
       <div className="mb-4 flex items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-white">Real-time Interference Frame</h2>
-          <p className="text-sm text-slate-400">模拟摄像头图像 · AI 圆环检测 / ROI 跟踪</p>
+          <p className="text-sm text-slate-400">摄像头图像流 · AI 圆环检测 / ROI 跟踪</p>
         </div>
         <StatusPill label={metrics.status} tone={metrics.status === 'Counting' ? 'amber' : 'cyan'} />
       </div>
@@ -184,7 +200,7 @@ function InterferenceViewer({ metrics, running }: { metrics: LabMetrics; running
         <div className="absolute bottom-7 left-8 right-8 h-16 overflow-hidden rounded-2xl border border-cyan-300/20 bg-slate-950/40">
           <div className={cn('h-1/3 w-full bg-cyan-300/20 blur-sm', running && 'animate-scan')} />
           <div className="px-4 py-3 font-mono text-xs text-cyan-100/90">
-            AI_DETECT · rings=17 · offset={metrics.centerOffset.toFixed(1)}px · confidence={(metrics.confidence * 100).toFixed(1)}%
+            AI_DETECT · intensity={metrics.intensity.toFixed(2)} · offset={metrics.centerOffset.toFixed(1)}px · confidence={(metrics.confidence * 100).toFixed(1)}%
           </div>
         </div>
       </div>
@@ -421,6 +437,7 @@ function Toast({ visible }: { visible: boolean }) {
 }
 
 export default function App() {
+  const wsRef = useRef<WebSocket | null>(null);
   const [running, setRunning] = useState(false);
   const [mode, setMode] = useState<ExperimentMode>('微小位移测量');
   const [metrics, setMetrics] = useState<LabMetrics>(initialMetrics);
@@ -428,6 +445,7 @@ export default function App() {
   const [tick, setTick] = useState(28);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [toastVisible, setToastVisible] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<BackendConnectionStatus>('idle');
 
   useEffect(() => {
     const clock = window.setInterval(() => setCurrentTime(new Date()), 1000);
@@ -435,46 +453,125 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!running) return undefined;
+    if (!running) {
+      wsRef.current?.close(1000, 'Capture paused');
+      wsRef.current = null;
+      setBackendStatus((status) => (status === 'online' || status === 'connecting' ? 'idle' : status));
+      return undefined;
+    }
+
+    const socket = new WebSocket(BACKEND_WS_URL);
+    let intentionallyClosed = false;
+    wsRef.current = socket;
+    setBackendStatus('connecting');
+
+    socket.onopen = () => {
+      console.info('[Michelson WS] connected:', BACKEND_WS_URL);
+      setBackendStatus('online');
+    };
+
+    socket.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data) as BackendMichelsonData;
+        setMetrics({
+          fringeCount: data.fringeCount,
+          wavelength: data.wavelength,
+          displacement: data.displacement,
+          fps: data.fps,
+          confidence: data.confidence,
+          contrast: data.contrast,
+          centerOffset: data.centerOffset,
+          stability: data.stability,
+          exposure: data.exposure,
+          status: data.status,
+          intensity: data.intensity,
+        });
+        setSeries((previous) => [
+          ...previous.slice(-(MAX_SERIES_POINTS - 1)),
+          {
+            time: new Date(data.timestamp).toLocaleTimeString(),
+            intensity: data.intensity,
+            count: data.fringeCount,
+            displacement: data.displacement,
+          },
+        ]);
+      } catch (error) {
+        console.error('[Michelson WS] invalid message:', error, event.data);
+      }
+    };
+
+    socket.onerror = (event) => {
+      console.error('[Michelson WS] error:', event);
+      setBackendStatus('offline');
+    };
+
+    socket.onclose = (event) => {
+      console.info('[Michelson WS] disconnected:', event.code, event.reason || 'no reason');
+      if (wsRef.current === socket) {
+        wsRef.current = null;
+      }
+      if (!intentionallyClosed) {
+        setBackendStatus((status) => (status === 'online' || status === 'connecting' ? 'offline' : status));
+      }
+    };
+
+    return () => {
+      intentionallyClosed = true;
+      socket.close(1000, 'Component cleanup');
+      if (wsRef.current === socket) {
+        wsRef.current = null;
+      }
+    };
+  }, [running]);
+
+  useEffect(() => {
+    if (!running || backendStatus === 'online') return undefined;
 
     const interval = window.setInterval(() => {
       setTick((value) => value + 1);
       setMetrics((previous) => {
         const shouldCount = Math.random() > 0.54;
         const nextCount = previous.fringeCount + (shouldCount ? 1 : 0);
+        const angle = (tick + 1) / 2.15;
         return {
           ...previous,
           fringeCount: nextCount,
           displacement: Number(((nextCount * previous.wavelength) / 2 / 1000).toFixed(3)),
-          fps: Number((29.4 + Math.random() * 1.4).toFixed(1)),
-          confidence: Number(Math.min(0.985, 0.91 + Math.random() * 0.065).toFixed(3)),
-          contrast: Number((0.82 + Math.random() * 0.08).toFixed(2)),
-          centerOffset: Number((1.2 + Math.random() * 1.3).toFixed(1)),
-          stability: Number((92 + Math.random() * 5).toFixed(0)),
+          fps: Number((28 + Math.random() * 3).toFixed(1)),
+          confidence: Number((0.9 + Math.random() * 0.08).toFixed(3)),
+          contrast: Number((0.8 + Math.random() * 0.12).toFixed(2)),
+          centerOffset: Number((1.2 + Math.random() * 1.6).toFixed(1)),
+          stability: Number((90 + Math.random() * 7).toFixed(0)),
+          exposure: 'Normal',
           status: shouldCount ? 'Counting' : Math.random() > 0.5 ? 'Tracking' : 'Stable',
+          intensity: Number(Math.max(0.08, Math.min(0.98, 0.52 + Math.sin(angle) * 0.31 + Math.sin(angle * 2.3) * 0.06)).toFixed(2)),
         };
       });
     }, 900);
 
     return () => window.clearInterval(interval);
-  }, [running]);
+  }, [backendStatus, running, tick]);
 
   useEffect(() => {
+    if (!running || backendStatus === 'online') return;
+
     setSeries((previous) => {
-      const lastCount = metrics.fringeCount;
-      const angle = tick / 2.15;
       const point: SignalPoint = {
         time: `${tick}s`,
-        intensity: Number(Math.max(0.08, Math.min(0.98, 0.52 + Math.sin(angle) * 0.31 + Math.sin(angle * 2.3) * 0.06)).toFixed(2)),
-        count: lastCount,
+        intensity: metrics.intensity,
+        count: metrics.fringeCount,
         displacement: metrics.displacement,
       };
-      return [...previous.slice(-35), point];
+      return [...previous.slice(-(MAX_SERIES_POINTS - 1)), point];
     });
-  }, [metrics.displacement, metrics.fringeCount, tick]);
+  }, [backendStatus, metrics.displacement, metrics.fringeCount, metrics.intensity, running, tick]);
 
   const resetCounter = () => {
-    setMetrics((previous) => ({ ...previous, fringeCount: 0, displacement: 0, status: 'Stable' }));
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'reset' }));
+      console.info('[Michelson WS] reset requested');
+    }
+    setMetrics((previous) => ({ ...previous, fringeCount: 0, displacement: 0, status: 'Stable', intensity: 0.5 }));
     setSeries(buildInitialSeries());
     setTick(28);
   };
@@ -489,7 +586,14 @@ export default function App() {
       <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(56,189,248,0.08),transparent_34%),linear-gradient(rgba(255,255,255,0.025)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.025)_1px,transparent_1px)] bg-[auto,56px_56px,56px_56px]" />
       <Toast visible={toastVisible} />
       <div className="relative mx-auto max-w-[1720px]">
-        <TopStatusBar mode={mode} running={running} currentTime={currentTime} onToggleRun={() => setRunning((value) => !value)} onExport={exportReport} />
+        <TopStatusBar
+          mode={mode}
+          running={running}
+          currentTime={currentTime}
+          backendStatus={backendStatus}
+          onToggleRun={() => setRunning((value) => !value)}
+          onExport={exportReport}
+        />
 
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(420px,0.85fr)]">
           <div className="space-y-5">
